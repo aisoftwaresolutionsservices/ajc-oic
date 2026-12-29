@@ -3,7 +3,7 @@
    Auwal Jogana Communication (AJC): these MUST be the web app of the sheet "Jogana Root AJC",
    never Chindo's. */
 var OIC_SETTINGS = {
-  API_URL: 'PASTE_AJC_EXEC_URL_HERE',       // the AJC Apps Script URL ending in /exec
+  API_URL: 'https://script.google.com/macros/s/AKfycbzfYDZRYRjwVHMVFCzlG4k4OElTjj3ZHcn8B8IKqe336hQEwe7eZkpeniJJjIfuxOtG2g/exec',       // the AJC Apps Script URL ending in /exec
   SYNC_KEY: 'PASTE_AJC_SYNC_KEY_HERE',      // from AJC Script Properties
   ITEM_KEY: 'Item Code',                    // header of the unique column in the Item tab
   CUST_KEY: 'ID'                            // header of the unique column in the New Customer tab
