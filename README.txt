@@ -1,19 +1,17 @@
-OIC APP v2.0 (Orders Intelligent Calculator, offline + payments)
-A. I. Software Solutions Services
+OIC APP v2.3 (Orders Intelligent Calculator: offline + payments + owner approval)
+AHLIY IMAM Software Solutions (A.I. Software Solutions)
 
-FILES
-index.html     the screens (your demo design, upgraded)
-app.js         the screen logic
-db.js ids.js pin.js store.js sync.js   the offline engine (see the Step-by-Step guide, Lessons 3 to 6)
+FILES (all go to the TOP of your GitHub repository)
+index.html     the screens (new: Approvals button and screen, Owner only)
+app.js         the screen logic (root column names, approval badges, Approvals screen)
+db.js ids.js pin.js store.js sync.js   the offline engine (sync.js: approval status download, owner calls)
 settings.js    YOU EDIT THIS: web app URL and sync key
-sw.js          keeps an offline copy of the app (change CACHE_VERSION whenever any file changes)
+sw.js          offline copy keeper (CACHE_VERSION is now oic-v2.3.0)
 manifest.json, icon-192.png, icon-512.png, logo.jpg
 
-START
-1. Do the Code.gs steps first (Sheet, OIC Admin menu, keys, PINs, Deploy).
-2. Edit settings.js: paste the Web app URL and SYNC_KEY.
-3. Upload ALL these files to a GitHub repository, turn on GitHub Pages.
-4. Open the link on the phone with signal ON, sign in once, then Add to Home Screen.
+THIS VERSION NEEDS Code.gs v2.1 (a separate file: it goes into Apps Script, NOT GitHub)
+and a Sheet built from AI DB Root (tabs Item, New Customer, New Staff, Inventory, Stocks Out,
+Stocks Out Log, Transactions, Settings, Accounts). See OIC_v2.1_Release_Notes.md.
 
 RULES
 - Never share settings.js (it holds the sync key).

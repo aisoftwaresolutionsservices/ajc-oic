@@ -23,11 +23,12 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:'IBM Plex Sans'
 #loginBtn{margin-top:8px;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:12px 34px;font-weight:700;font-size:.95rem;font-family:inherit;cursor:pointer}
 #loginBtn:disabled{background:#5B4A78;color:#B4A7CE}
 #loginError{margin-top:14px;color:#F4A6A6;font-size:.85rem;min-height:1.2em;text-align:center;max-width:280px}
+.powered{margin-top:22px;font-size:.72rem;color:#CDBFE6;letter-spacing:.02em;text-align:center}
 .hint{margin-top:6px;font-size:.78rem;color:#CDBFE6;text-align:center;max-width:280px}
 #app{display:none}
 header{position:relative;background:var(--deep);color:#fff;padding:16px 18px 0}
 .hrow{display:flex;align-items:center;gap:12px;padding-right:96px}
-.hlogo{width:46px;height:46px;border-radius:50%;flex-shrink:0;background:#fff}
+.hlogo{width:46px;height:46px;border-radius:50%;object-fit:cover;flex-shrink:0;background:#fff}
 header .brand{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:1.2rem;line-height:1.15}
 header .sub{color:#CDBFE6;font-size:.8rem;margin-top:2px}
 .report-link,.btn-back{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#fff;font-size:.76rem;font-weight:600;padding:6px 12px;border-radius:6px;cursor:pointer;font-family:inherit}
@@ -104,6 +105,9 @@ main{padding:0 16px 140px}
 .pay-summary{margin-top:10px;font-size:.88rem;font-weight:600}
 .pay-note{margin-top:4px;font-size:.76rem;color:var(--warn);min-height:1em}
 #reportScreen{display:none;position:fixed;inset:0;background:var(--bg);z-index:60;overflow-y:auto}
+#approvalsScreen{display:none;position:fixed;inset:0;background:var(--bg);z-index:61;overflow-y:auto}
+.ap-head{font-size:.78rem;font-weight:700;color:var(--soft);margin:14px 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.ap-note{font-size:.76rem;color:var(--soft);margin-top:6px}
 .report-header{position:sticky;top:0;background:var(--deep);color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px;z-index:2}
 .report-title{font-family:'Fraunces',Georgia,serif;font-weight:600;font-size:1.1rem}
 .report-tools{padding:12px 16px 0}
@@ -135,7 +139,7 @@ main{padding:0 16px 140px}
 :root{padding:0!important}html,body{background:#fff!important;margin:0;padding:0}
 body>*:not(#receipt){display:none!important}
 #receipt{display:block;width:48mm;margin:0 auto;padding:3mm 0 6mm;color:#000;font:11px/1.4 'Courier New',monospace}
-.rc-c{text-align:center}.rc-c img{width:22mm;height:auto;border-radius:50%;filter:grayscale(1) contrast(1.5);margin-bottom:1mm}
+.rc-c{text-align:center}.rc-c img{width:30mm;height:auto;border-radius:0;filter:grayscale(1) contrast(1.5);margin-bottom:1mm}
 .rc-b{font-weight:700;font-size:12px}
 .rc-h{border-top:1px dashed #000;margin:2mm 0}
 .rc-i{font-weight:700;margin-top:1mm}
@@ -152,7 +156,8 @@ body>*:not(#receipt){display:none!important}
 <input id="pinInput" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" autocomplete="current-password">
 <button id="loginBtn">Sign in</button>
 <div class="hint">First sign-in on a new phone needs a signal. After that it works offline.</div>
-<div id="loginError"></div></div>
+<div id="loginError"></div>
+<div class="powered">Powered by AHLIY IMAM Software Solutions</div></div>
 
 <div id="app">
 <header>
@@ -162,7 +167,7 @@ body>*:not(#receipt){display:none!important}
 <div class="meta-field"><label>Sales Rep</label><div class="rep-badge" id="repBadge">—</div><button class="logout-link" id="logoutBtn">Log out</button></div>
 <div class="meta-field"><label for="custSelect">Customer</label><select id="custSelect"><option value="">Loading…</option></select><div class="cust-gsm" id="custGsm"></div></div>
 </div></header>
-<div class="sync-bar" id="syncBar"><span class="dot"></span><b id="syncState">Online</b><span id="syncPending">Pending: 0</span><span id="syncLast"></span><span class="spacer"></span><button id="attnBtn" class="attn">Needs attention (0)</button><button id="syncBtn">Sync now</button></div>
+<div class="sync-bar" id="syncBar"><span class="dot"></span><b id="syncState">Online</b><span id="syncPending">Pending: 0</span><span id="syncLast"></span><span class="spacer"></span><button id="approvalsBtn" style="display:none">Approvals</button><button id="attnBtn" class="attn">Needs attention (0)</button><button id="syncBtn">Sync now</button></div>
 <div class="new-customer-row" id="newCustomerRow"><input id="newCustomerInput" type="text" placeholder="New customer name"><input id="newCustomerGsm" type="tel" placeholder="GSM number"><button id="addCustomerBtn">Add</button></div>
 <div class="tabs" id="tabs"></div>
 <div class="price-toggle"><button id="normalPriceBtn" class="active">Normal Price</button><button id="discount50kBtn">Discount 0.50k</button><button id="discountN1Btn">Discount N1</button></div>
@@ -203,6 +208,8 @@ body>*:not(#receipt){display:none!important}
 <div id="reportScreen"><div class="report-header"><button class="btn-back" id="closeReportBtn">&larr; Back</button><div class="report-title">Order Report</div></div>
 <div class="report-tools"><div class="price-toggle" style="padding:0"><button id="fAll" class="active">All</button><button id="fOwing">Owing</button></div><input id="rptSearch" type="text" placeholder="Search customer or order number…"></div>
 <div id="ordersList" class="orders-list"></div></div>
+<div id="approvalsScreen"><div class="report-header"><button class="btn-back" id="closeApprovalsBtn">&larr; Back</button><div class="report-title">Approvals</div></div>
+<div id="approvalsList" class="orders-list"></div></div>
 
 <script src="settings.js"></script><script src="db.js"></script><script src="ids.js"></script>
 <script src="pin.js"></script><script src="store.js"></script><script src="sync.js"></script><script src="app.js"></script>

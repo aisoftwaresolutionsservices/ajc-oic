@@ -7,6 +7,9 @@
   // A name that starts with = + - @ could run as a formula in a Sheet. Strip those characters.
   function cleanText(s) { return String(s || '').trim().replace(/^[=+\-@\s]+/, ''); }
   function round2(n) { return Math.round(n * 100) / 100; }
+  // v2.3: the root's New Customer tab uses CustomerName and GSM Number; older sheets used Name and Phone.
+  function cName(c) { return String(c.CustomerName || c.Name || '').trim(); }
+  function cPhone(c) { return String(c['GSM Number'] || c.Phone || ''); }
   var formatMoney = function (n) { return '\u20a6' + Number(n).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 
   var BRAND_COLORS = { MTN: { main: '#FFCC00', text: '#241238' }, AIRTEL: { main: '#ED1C24', text: '#FFFFFF' }, GLO: { main: '#39A935', text: '#FFFFFF' }, '9MOBILE': { main: '#00A99D', text: '#FFFFFF' } };
@@ -45,6 +48,11 @@
     if (/BAD_KEY|BAD_DEVICE/.test(m)) return 'App is not set up correctly (sync key).';
     if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'No signal.';
     if (/HEADER_MISSING|LAYOUT|SHEET_MISSING/.test(m)) return 'Server setup problem. Call the owner.';
+    if (/SETTINGS_MISSING|ITEM_NOT_IN_INVENTORY/.test(m)) return 'Server setup problem. Call the owner. (' + m.replace(/^[A-Z_]+:\s*/, '') + ')';
+    if (/POSTING_FAILED/.test(m)) return 'The posting stopped halfway. Ask the owner to run OIC Admin > 8 Repair postings.';
+    if (/ORDER_APPROVED/.test(m)) return 'Approved orders cannot be deleted. Ask the owner to reverse the order.';
+    if (/OWNER_ONLY/.test(m)) return 'Only the owner can do this.';
+    if (/INSUFFICIENT_STOCK|HAS_PAYMENTS|NOT_AWAITING|ORDER_NOT_APPROVED|REASON_REQUIRED/.test(m)) return m.replace(/^[A-Z_]+:\s*/, '');
     return m;
   }
 
@@ -68,6 +76,7 @@
     }).then(function () {
       loginBusy(false); $('loginScreen').style.display = 'none'; $('app').style.display = 'block';
       $('repBadge').textContent = session.staff + ' (' + session.role + ')';
+      $('approvalsBtn').style.display = session.role === 'Owner' ? 'inline-block' : 'none';   // v2.3: Owner only
       pinInput.value = '';
       return loadData();
     }).then(function () { refreshSyncBar(); return trySync(false); })
@@ -80,6 +89,7 @@
     if (!confirm('Log out? Quantities not yet saved on this order will be cleared.')) return;
     session = null; Object.keys(qty).forEach(function (k) { qty[k] = 0; }); Object.keys(priceMode).forEach(function (k) { delete priceMode[k]; });
     $('app').style.display = 'none'; $('reportScreen').style.display = 'none'; $('loginScreen').style.display = 'flex';
+    $('approvalsBtn').style.display = 'none'; $('approvalsScreen').style.display = 'none';
     $('repBadge').textContent = '\u2014'; pinInput.value = ''; loginError.textContent = ''; pinInput.focus();
   };
 
@@ -94,9 +104,11 @@
   function toProducts(rows) {
     return rows.filter(function (r) { var a = String(r['Active'] || '').toLowerCase(); return a !== 'no' && a !== 'inactive'; })
       .map(function (r) {
-        var p = Number(r['Price']) || 0, code = String(r['Item Code'] || r.k);
-        return { id: code, name: String(r['Item Name'] || code), category: String(r['Category'] || 'OTHER').toUpperCase(),
-                 salesPrice: p, discountPrice: round2(p * 0.995), discountN1Price: round2(p * 0.99) };
+        var code = String(r['Item Code'] || r.k);
+        // v2.3: the root's Sales Price is the selling price (its Price column is the purchase price). Older sheets only had Price.
+        var p = Number(r['Sales Price']) || Number(r['Price']) || 0, d50 = Number(r['Discount Price']), dN1 = Number(r['Discount N1']);
+        return { id: code, name: String(r['Name'] || r['Item Name'] || code), category: String(r['Category'] || 'OTHER').toUpperCase(),
+                 salesPrice: p, discountPrice: d50 > 0 ? d50 : round2(p * 0.995), discountN1Price: dN1 > 0 ? dN1 : round2(p * 0.99) };
       }).filter(function (p) { return p.salesPrice > 0; })
       .sort(function (a, b) {                       // networks in the usual order, then by price
         var order = Object.keys(BRAND_COLORS), ra = order.indexOf(a.category), rb = order.indexOf(b.category);
@@ -104,8 +116,14 @@
         return ra - rb || a.category.localeCompare(b.category) || a.salesPrice - b.salesPrice || a.name.localeCompare(b.name);
       });
   }
+  var STOCK = {};                                                   // v2.3: stock as of the last sync (a warning, never a block)
+  function stockTag(p, q) {
+    var a = STOCK[p.id]; if (a === undefined) return '';
+    return '<span style="font-size:.72rem;margin-left:6px;color:' + (q > a ? '#b3261e;font-weight:700' : '#7a7a7a') + '">stock ' + a + '</span>';
+  }
   function loadData() {
-    return Promise.all([OICdb.getAll('items'), OICdb.getAll('customers')]).then(function (r) {
+    return Promise.all([OICdb.getAll('items'), OICdb.getAll('customers'), OICdb.get('meta', 'stock')]).then(function (r) {
+      STOCK = r[2] && r[2].value ? r[2].value : {};
       PRODUCTS = toProducts(r[0]);
       CATEGORIES = PRODUCTS.map(function (p) { return p.category; }).filter(function (c, i, a) { return a.indexOf(c) === i; });
       if (activeCategory !== 'ALL' && CATEGORIES.indexOf(activeCategory) < 0) activeCategory = CATEGORIES[0] || null;
@@ -119,8 +137,8 @@
   var custSelect = $('custSelect'), custGsm = $('custGsm');
   function initCustomers(rows) {
     var server = {}, list = [];
-    rows.forEach(function (c) { if (!c.local) { var n = String(c.Name || '').trim(); if (n) { server[n.toLowerCase()] = true; list.push({ name: n, gsm: String(c.Phone || '') }); } } });
-    rows.forEach(function (c) { if (c.local) { var n = String(c.Name || '').trim(); if (n && !server[n.toLowerCase()]) list.push({ name: n, gsm: String(c.Phone || '') }); } });
+    rows.forEach(function (c) { if (!c.local) { var n = cName(c); if (n) { server[n.toLowerCase()] = true; list.push({ name: n, gsm: cPhone(c) }); } } });
+    rows.forEach(function (c) { if (c.local) { var n = cName(c); if (n && !server[n.toLowerCase()]) list.push({ name: n, gsm: cPhone(c) }); } });
     list.sort(function (a, b) { return a.name.localeCompare(b.name); });
     customers = list;
     custSelect.innerHTML = '<option value="">Walk-in (no account)</option>';
@@ -172,7 +190,7 @@
       var b = brandFor(p.category), m = modeFor(p.category);                // each row uses its own network colour and price type
       var q = qty[p.id] || 0, u = priceFor(p), row = document.createElement('div');
       row.className = 'product-row' + (q > 0 ? ' active' : ''); row.style.borderLeftColor = b.main;
-      row.innerHTML = '<div><div class="product-name">' + esc(p.name) + '</div><div class="product-price">' + formatMoney(u) + ' / unit' + (m !== 'normal' ? '<span class="discount-tag">' + PML[m] + '</span>' : '') + '</div></div>' +
+      row.innerHTML = '<div><div class="product-name">' + esc(p.name) + '</div><div class="product-price">' + formatMoney(u) + ' / unit' + stockTag(p, q) + (m !== 'normal' ? '<span class="discount-tag">' + PML[m] + '</span>' : '') + '</div></div>' +
         '<div class="qty-control"><div class="qty-btn" data-action="dec" data-id="' + esc(p.id) + '">\u2013</div><input class="qty-input" type="number" min="0" inputmode="numeric" value="' + q + '" data-id="' + esc(p.id) + '"><div class="qty-btn plus" style="background:' + b.main + ';color:' + b.text + '" data-action="inc" data-id="' + esc(p.id) + '">+</div></div>' +
         '<div class="line-total">' + (q > 0 ? formatMoney(u * q) : '') + '</div>';
       listEl.appendChild(row);
@@ -247,6 +265,9 @@
     });
     total = round2(total);
     inv = { items: items, total: total, customer: c };
+    var warns = []; items.forEach(function (it) { var s = STOCK[it.code]; if (s !== undefined && it.qty > s) warns.push(it.name + ': you entered ' + it.qty + ', stock was ' + s); });
+    var sw = $('stockWarn'); if (!sw) { sw = document.createElement('div'); sw.id = 'stockWarn'; sw.className = 'ap-note'; sw.style.color = '#b3261e'; L.parentNode.insertBefore(sw, L.nextSibling); }
+    sw.textContent = warns.length ? 'Stock as of the last sync: ' + warns.join('; ') + '. You can still save: the owner decides at approval.' : '';
     $('invoiceTotal').textContent = formatMoney(total);
     var disc = discountOf(items);
     $('discountRow').style.display = disc > 0 ? 'flex' : 'none';
@@ -254,7 +275,7 @@
     payChoice = null; payMethod = 'Cash'; payRef.value = ''; payAmount.value = '';
     chipsOn($('payChoice'), 'data-pay', null); chipsOn($('payMethod'), 'data-m', 'Cash');
     Array.prototype.forEach.call($('payChoice').querySelectorAll('button'), function (b) { b.disabled = c.walkin && b.dataset.pay !== 'full'; });
-    $('payNote').textContent = c.walkin ? 'Walk-in customers must pay in full. Choose a customer to sell on credit.' : '';
+    $('payNote').textContent = c.walkin ? 'Walk-in customers must pay in full (approved automatically when stock allows). Choose a customer to sell on credit.' : '';
     updatePayUI(); modal.classList.add('open');
   };
   $('closeModalBtn').onclick = function () { modal.classList.remove('open'); };
@@ -340,12 +361,18 @@
     if (bal <= 0.005) return '<span class="badge b-paid">Paid</span>';
     return bal < total - 0.005 ? '<span class="badge b-part">Part paid</span>' : '<span class="badge b-owe">Owing</span>';
   }
+  function approvalBadge(e) {                    // v2.3: the owner's decision, from the last sync
+    var a = e.approval; if (!a) return '';
+    var cls = a === 'Approved' ? 'b-synced' : a === 'Awaiting approval' ? 'b-pending' : a === 'Rejected' ? 'b-rejected' : 'b-over';
+    return '<span class="badge ' + cls + '">' + esc(a) + '</span>';
+  }
   function syncBadge(rec) {
     if (!rec) return '<span class="badge b-synced">Synced</span>';
     return '<span class="badge b-' + rec.sync.toLowerCase() + '">' + rec.sync + '</span>';
   }
   function canDelete(e) {
     if (e.status === 'Deleted') return false;
+    if (/^(Approved|Reversed)$/.test(e.approval || '')) return false;     // v2.3: the owner reverses these instead
     if (session.role === 'Owner') return true;
     return !!e.rec && e.rec.sync === 'Pending' && e.rec.rep === session.staff;   // a rep: only an order never synced
   }
@@ -357,9 +384,9 @@
       r[0].forEach(function (o) {
         if (o.stub) return;
         seen[o.orderId] = true;
-        entries.push({ orderId: o.orderId, dateTime: o.dateTime, rep: o.rep, customer: o.customer, gsm: o.gsm, total: o.total, items: o.items, status: o.status || 'Active', rec: o });
+        entries.push({ orderId: o.orderId, dateTime: o.dateTime, rep: o.rep, customer: o.customer, gsm: o.gsm, total: o.total, items: o.items, status: o.status || 'Active', approval: o.approval || '', approvalReason: o.approvalReason || '', rec: o });
       });
-      r[1].forEach(function (o) { if (!seen[o.orderId]) entries.push({ orderId: o.orderId, dateTime: o.dateTime, rep: o.rep, customer: o.customer, gsm: o.gsm, total: o.total, items: null, status: 'Active', rec: null }); });
+      r[1].forEach(function (o) { if (!seen[o.orderId]) entries.push({ orderId: o.orderId, dateTime: o.dateTime, rep: o.rep, customer: o.customer, gsm: o.gsm, total: o.total, items: null, status: 'Active', approval: o.approval || '', approvalReason: '', rec: null }); });
       entries = entries.filter(function (e) { return e.status !== 'Deleted' || (e.rec && e.rec.sync === 'Rejected'); });
       entries.sort(function (a, b) { return String(b.dateTime).localeCompare(String(a.dateTime)); });
       return Promise.all(entries.map(function (e) { return OICstore.localBalance(e.orderId).then(function (b) { e.balance = b; return e; }); }));
@@ -377,14 +404,15 @@
     var lab = nowLabel(e.dateTime), paid = round2(e.total - e.balance);
     var ih = (e.items || []).map(function (it) { return '<div class="order-item-line"><span>' + esc(it.name) + ' \u00d7 ' + it.qty + (it.priceMode && it.priceMode !== 'normal' ? ' (' + PML[it.priceMode] + ')' : '') + '</span><span>' + formatMoney(it.lineTotal) + '</span></div>'; }).join('');
     var acts = '';
-    if (e.balance > 0.005 && e.status !== 'Deleted') acts += '<button class="primary" data-act="collect" data-id="' + esc(e.orderId) + '">Collect payment</button>';
+    if (e.balance > 0.005 && e.status !== 'Deleted' && !/^(Rejected|Reversed)$/.test(e.approval || '')) acts += '<button class="primary" data-act="collect" data-id="' + esc(e.orderId) + '">Collect payment</button>';
     acts += '<button data-act="pays" data-id="' + esc(e.orderId) + '">Payments</button>';
     if (e.items && e.status !== 'Deleted') acts += '<button data-act="print" data-id="' + esc(e.orderId) + '">Print</button>';
     if (canDelete(e)) acts += '<button class="danger" data-act="del" data-id="' + esc(e.orderId) + '">Delete</button>';
-    return '<div class="order-card"><div class="order-card-top"><div><div class="order-datetime">' + lab + syncBadge(e.rec) + payBadge(e.total, e.balance, e.status) + '</div><div class="order-rep-cust">Rep: ' + esc(e.rep || '\u2014') + ' \u00b7 Customer: ' + esc(e.customer || '\u2014') + (e.gsm ? ' (' + esc(e.gsm) + ')' : '') + '</div></div><div class="order-id">' + esc(e.orderId) + '</div></div>' +
+    return '<div class="order-card"><div class="order-card-top"><div><div class="order-datetime">' + lab + syncBadge(e.rec) + payBadge(e.total, e.balance, e.status) + approvalBadge(e) + '</div><div class="order-rep-cust">Rep: ' + esc(e.rep || '\u2014') + ' \u00b7 Customer: ' + esc(e.customer || '\u2014') + (e.gsm ? ' (' + esc(e.gsm) + ')' : '') + '</div></div><div class="order-id">' + esc(e.orderId) + '</div></div>' +
       (ih ? '<div class="order-items">' + ih + '</div>' : '') +
       '<div class="order-total-row"><span>Total</span><span>' + formatMoney(e.total) + '</span></div>' + (discountOf(e.items) > 0 ? '<div class="order-sub-row" style="color:var(--warn)"><span>Discount granted</span><span>' + formatMoney(discountOf(e.items)) + '</span></div>' : '') + '<div class="order-sub-row"><span>Paid</span><span>' + formatMoney(paid) + '</span></div><div class="order-sub-row"><span>Balance <span style="font-weight:400;color:var(--soft)">(as of last sync)</span></span><span>' + formatMoney(e.balance) + '</span></div>' +
       (e.rec && e.rec.error ? '<div class="err-line">' + esc(e.rec.error) + '</div>' : '') +
+      (e.approvalReason && /^(Rejected|Reversed)$/.test(e.approval || '') ? '<div class="err-line">' + esc(e.approval + ': ' + e.approvalReason) + '</div>' : '') +
       '<div class="card-actions">' + acts + '</div></div>';
   }
 
@@ -474,6 +502,66 @@
     OICstore.saveReversal(session, p, reason).then(function () { toast('Reversal saved on this phone.'); openPayments(curPaymentsOrder); renderReport(); refreshSyncBar(); trySync(false); });
   };
 
+  /* ---------------- approvals (Owner, online only) ---------------- */
+  // The phone only asks. The server checks again: owner, stock, balance of debits and credits.
+  var apScreen = $('approvalsScreen'), apList = $('approvalsList');
+  $('approvalsBtn').onclick = function () {
+    if (!session || session.role !== 'Owner') return;
+    if (!navigator.onLine) { toast('Approvals need a signal.'); return; }
+    apScreen.style.display = 'block'; loadApprovals();
+  };
+  $('closeApprovalsBtn').onclick = function () { apScreen.style.display = 'none'; };
+
+  function apCard(o, waiting) {
+    var lines = (o.items || []).map(function (it) {
+      return '<div class="order-item-line"><span>' + esc(it.name || it.code) + ' \u00d7 ' + esc(it.qty) + (it.priceMode && it.priceMode !== 'normal' ? ' (' + PML[it.priceMode] + ')' : '') + '</span><span>' + formatMoney(it.lineTotal) + '</span></div>';
+    }).join('');
+    var acts = '', note = '';
+    if (waiting) {
+      acts = '<button class="primary" data-ap="approve" data-id="' + esc(o.orderId) + '">Approve</button><button class="danger" data-ap="reject" data-id="' + esc(o.orderId) + '">Reject</button>';
+      if (o.short && o.short.length) note = '<div class="err-line">Not enough stock: ' + esc(o.short.join('; ')) + '</div>';
+    } else if (o.paid > 0.005) {
+      note = '<div class="ap-note">This order has payments. Reverse them first (Order Report > Payments), then reverse the order.</div>';
+    } else {
+      acts = '<button class="danger" data-ap="reverse" data-id="' + esc(o.orderId) + '">Reverse order</button>';
+    }
+    return '<div class="order-card"><div class="order-card-top"><div><div class="order-datetime">' + nowLabel(o.dateTime) + '</div>' +
+      '<div class="order-rep-cust">Rep: ' + esc(o.rep) + ' \u00b7 Customer: ' + esc(o.customer) + '</div></div><div class="order-id">' + esc(o.orderId) + '</div></div>' +
+      (lines ? '<div class="order-items">' + lines + '</div>' : '') +
+      '<div class="order-total-row"><span>Total</span><span>' + formatMoney(o.total) + '</span></div>' +
+      '<div class="order-sub-row"><span>Paid</span><span>' + formatMoney(o.paid) + '</span></div>' +
+      '<div class="order-sub-row"><span>Balance</span><span>' + formatMoney(o.balance) + '</span></div>' + note +
+      (acts ? '<div class="card-actions">' + acts + '</div>' : '') + '</div>';
+  }
+  function loadApprovals() {
+    apList.innerHTML = '<div class="status-msg">Loading\u2026</div>';
+    OICsync.getApprovals(session).then(function (r) {
+      apList.innerHTML = '<div class="ap-head">Awaiting approval (' + r.awaiting.length + ')</div>' +
+        (r.awaiting.length ? r.awaiting.map(function (o) { return apCard(o, true); }).join('') : '<div class="status-msg">Nothing is waiting.</div>') +
+        '<div class="ap-head">Approved in the last 14 days (' + r.approved.length + ')</div>' +
+        (r.approved.length ? r.approved.map(function (o) { return apCard(o, false); }).join('') : '<div class="status-msg">None.</div>');
+    }).catch(function (e) { apList.innerHTML = '<div class="status-msg">' + esc(friendly(e.message)) + '</div>'; });
+  }
+  function apDone(msg) { toast(msg); loadApprovals(); if (rs.style.display === 'block') renderReport(); trySync(false); }
+  apList.onclick = function (e) {
+    var b = e.target.closest('button[data-ap]'); if (!b || b.disabled) return;
+    var id = b.dataset.id, act = b.dataset.ap, p;
+    if (act === 'approve') {
+      if (!confirm('Approve this order? Stock leaves and the books are posted. This cannot be undone except by reversing the order.')) return;
+      p = OICsync.approve(session, id).then(function (r) { apDone(r.already ? 'Already approved.' : 'Approved. Stock and ledger posted.'); });
+    } else if (act === 'reject') {
+      var why = (prompt('Why is this order being rejected?') || '').trim(); if (!why) return;
+      if (!confirm('Reject this order? Nothing is posted to stock or the books.')) return;
+      p = OICsync.reject(session, id, why).then(function () { apDone('Order rejected.'); });
+    } else {
+      var rsn = (prompt('Why is this approved order being reversed?') || '').trim(); if (!rsn) return;
+      if (!confirm('Reverse this order? The stock returns and the ledger lines are posted backwards. Nothing is erased.')) return;
+      p = OICsync.reverse(session, id, rsn).then(function (r) { apDone(r.already ? 'Already reversed.' : 'Order reversed. Stock returned.'); });
+    }
+    b.disabled = true;
+    p.catch(function (err) { alert(friendly(err.message)); loadApprovals(); });
+  };
+
   /* ---------------- sync bar, needs attention ---------------- */
   function setSyncState(t) { $('syncState').textContent = t; }
   function refreshSyncBar() {
@@ -500,8 +588,8 @@
     syncing = true; setSyncState('Syncing\u2026');
     return OICsync.syncNow(session).then(function () {
       return OICdb.getAll('customers').then(function (rows) {            // remove local copies now that the server has them
-        var server = {}; rows.forEach(function (c) { if (!c.local) server[String(c.Name || '').toLowerCase()] = true; });
-        return Promise.all(rows.filter(function (c) { return c.local && server[String(c.Name || '').toLowerCase()]; }).map(function (c) { return OICdb.del('customers', c.k); }));
+        var server = {}; rows.forEach(function (c) { if (!c.local) server[cName(c).toLowerCase()] = true; });
+        return Promise.all(rows.filter(function (c) { return c.local && server[cName(c).toLowerCase()]; }).map(function (c) { return OICdb.del('customers', c.k); }));
       }).then(loadData);
     }).then(function () { if (manual) toast('Synced.'); if (rs.style.display === 'block') renderReport(); })
       .catch(function (e) { toast('Sync failed: ' + friendly(e.message)); })
