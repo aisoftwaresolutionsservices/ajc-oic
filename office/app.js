@@ -117,6 +117,21 @@
     { id: 'custapp', tab: 'Customers app', title: 'Customers app', owner: 1 }
   ];
   function isOwner() { return st.me && st.me.role === 'Owner'; }
+  function isSuper() { return !!(st.me && st.me.super); }        // Imam, the system's super admin: above the owner
+  function roleLabel() { return isSuper() ? 'Super admin' : isOwner() ? 'Owner' : 'Sales rep'; }
+  // A pick-list (dropdown). opts: strings or [value, label]. With other: adds "Other (type it)" and a box under it.
+  function sel(id, opts, val, first, other, attrs) {
+    var have = false, h = (first ? '<option value="">' + esc(first) + '</option>' : '') + opts.map(function (o) {
+      var v = Array.isArray(o) ? o[0] : o, l = Array.isArray(o) ? o[1] : o; if (String(v) === String(val)) have = true;
+      return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + esc(l) + '</option>';
+    }).join('');
+    if (val && !have) h += '<option value="' + esc(val) + '" selected>' + esc(val) + '</option>';
+    if (other) h += '<option value="__new">' + esc(other) + '</option>';
+    return '<select id="' + id + '"' + (attrs || '') + (other ? ' data-other="' + id + 'New"' : '') + '>' + h + '</select>' + (other ? '<input id="' + id + 'New" hidden placeholder="Type it here" style="margin-top:6px">' : '');
+  }
+  function pick(id) { var e = $(id); if (!e) return ''; if (e.value === '__new') { var n = $(id + 'New'); return n ? n.value.trim() : ''; } return e.value; }
+  document.addEventListener('change', function (e) { var o = e.target.dataset && e.target.dataset.other; if (o && $(o)) { $(o).hidden = e.target.value !== '__new'; if (!$(o).hidden) $(o).focus(); } });
+  function custNames() { return (st.boot.customers || []).filter(function (c) { return c.id !== st.boot.settings.walkInId; }).map(function (c) { return c.name; }).sort(); }
   function allowed(p) { return !p.owner || isOwner(); }
   function pageOf(id) { return PAGES.filter(function (p) { return p.id === id; })[0]; }
   function rng(id) { if (!st.range[id]) st.range[id] = { from: today(), to: today() }; return st.range[id]; }
@@ -137,11 +152,20 @@
       $('lbtn').disabled = true; $('lerr').textContent = '';
       if (!online()) { $('lerr').textContent = 'Signing in needs a signal.'; $('lbtn').disabled = false; return; }
       api('office.login', { staff: name, pin: pin }).then(function (res) {
-        st.token = res.token; st.me = { name: res.name, role: res.role };
+        if (res.role !== 'Owner') return repHandoff(res, name, pin);         // reps work on the OIC phone app (the calculator)
+        st.token = res.token; st.me = { name: res.name, role: res.role, super: !!res.super };
+        if (window.AJC_REP_HANDOFF) st.demoPin = pin;                       // demo page only: lets "+ New order" open the calculator signed in
         LS.set('session', { token: res.token, me: st.me, at: Date.now() }); LS.set('lastName', res.name);
         start();
       }).catch(function (err) { $('lbtn').disabled = false; $('lpin').value = ''; $('lerr').textContent = friendly(err); });
     };
+  }
+  // A sales rep signs in here: send them to the OIC calculator, where they take orders and payments.
+  function repHandoff(res, name, pin) {
+    LS.set('lastName', res.name);
+    rawCall({ action: 'office.logout', syncKey: CFG.SYNC_KEY, deviceId: DEV, token: res.token }).catch(function () {});
+    if (window.AJC_REP_HANDOFF) { $('lbtn').disabled = false; $('lpin').value = ''; return window.AJC_REP_HANDOFF(name, pin); }
+    location.href = '../';
   }
   function signOut(expired) {
     if (st.token && !expired) api('office.logout', {}).catch(function () {});
@@ -156,8 +180,8 @@
       return '<button class="tab' + (p.id === st.page ? ' on' : '') + '" data-a="go" data-p="' + p.id + '">' + p.tab + n + '</button>';
     }).join('');
     $('app').innerHTML = '<div class="banner"><div class="banner-in"><img src="' + IMG.logo + '" alt="' + BIZ + ' logo"><div><h1>' + BIZ + '</h1><p>Office · Orders Intelligent Calculator</p></div>' +
-      '<div class="bactions"><span class="hchip">' + esc(st.me.name) + ' · ' + (isOwner() ? 'Owner' : 'Sales rep') + '</span><span class="hchip" id="netchip">Online</span>' +
-      '<button class="btn ghost" data-a="refresh">Refresh</button><button class="btn ghost" data-a="signout">Sign out</button></div></div></div>' +
+      '<div class="bactions"><span class="hchip">' + esc(st.me.name) + ' · ' + roleLabel() + '</span><span class="hchip" id="netchip">Online</span>' +
+      '<button class="btn gold" data-a="neworder" title="Take an order for a customer on the OIC calculator">+ New order</button><button class="btn ghost" data-a="refresh">Refresh</button><button class="btn ghost" data-a="signout">Sign out</button></div></div></div>' +
       '<div id="offbar"></div><div class="centre-bar" id="ctitle"></div><nav class="tabs"><div class="tabs-in">' + tabs + '</div></nav><main id="main"></main>' +
       '<footer><div class="powered"><img src="' + IMG.ais + '" alt="">Powered by <b>AHLIY IMAM Software Solutions</b></div></footer>';
     paintNet();
@@ -276,8 +300,8 @@
     (st.boot.items || []).forEach(function (x) { if (cats.indexOf(x.category) < 0) cats.push(x.category); });
     openModal('<h2>' + (code ? 'Change ' + esc(i.name) : 'Add a product') + '</h2><form id="itf">' +
       '<label for="in">Name</label><input id="in" value="' + esc(i.name) + '" placeholder="For example MTN 100">' +
-      '<div class="grid g2"><div><label for="ic">Network</label><input id="ic" list="catlist" value="' + esc(i.category) + '"><datalist id="catlist">' + cats.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist></div>' +
-      '<div><label for="iu">Unit</label><input id="iu" value="' + esc(i.unit || 'Piece') + '"></div>' +
+      '<div class="grid g2"><div><label for="ic">Network</label>' + sel('ic', cats, i.category, '', 'Other network (type it)') + '</div>' +
+      '<div><label for="iu">Unit</label>' + sel('iu', ['Piece', 'Pack', 'Box', 'Carton'], i.unit || 'Piece') + '</div>' +
       '<div><label for="ip">Selling price (Normal)</label><input id="ip" type="number" step="any" min="0" inputmode="decimal" value="' + esc(i.price) + '"></div>' +
       '<div><label for="ico">Cost price</label><input id="ico" type="number" step="any" min="0" inputmode="decimal" value="' + esc(i.cost) + '"></div>' +
       '<div><label for="id5">Discount 0.50k price</label><input id="id5" type="number" step="any" min="0" inputmode="decimal" value="' + esc(i.d50 || '') + '"></div>' +
@@ -287,7 +311,7 @@
       '<div class="err" id="ierr"></div><div class="acts"><button type="button" class="btn line" data-a="close">Cancel</button><button class="btn" id="isave">Save product</button></div></form>');
     $('itf').onsubmit = function (e) {
       e.preventDefault();
-      var body = { code: i.code, name: $('in').value, category: $('ic').value, unit: $('iu').value, price: $('ip').value, cost: $('ico').value,
+      var body = { code: i.code, name: $('in').value, category: pick('ic'), unit: $('iu').value, price: $('ip').value, cost: $('ico').value,
                    d50: $('id5').value, dN1: $('idn').value, reorder: $('ir').value, active: $('ia').value };
       if (!body.name.trim() || !(Number(body.price) > 0)) { $('ierr').textContent = 'Name and selling price are needed.'; return; }
       $('isave').disabled = true;
@@ -303,7 +327,7 @@
       var pays = [['Cash', 'Paid cash'], ['Transfer', 'Paid by transfer'], ['POS', 'Paid by POS'], ['Credit', 'Owed to supplier'], ['Opening', 'Opening stock']];
       m.innerHTML = '<div class="card"><h3>Receive new stock</h3><p class="hint">Use this when cards or airtime arrive from your supplier, and once for the stock you already have (Opening stock).</p>' +
         '<div class="grid g3"><div><label for="sd">Date received</label><input id="sd" type="date" value="' + esc(form.date) + '"></div>' +
-        '<div><label for="ss">Supplier</label><input id="ss" list="suplist" value="' + esc(form.supplier) + '" placeholder="Type or pick"><datalist id="suplist">' + b.suppliers.map(function (s) { return '<option value="' + esc(s.name) + '">'; }).join('') + '</datalist></div>' +
+        '<div><label for="ss">Supplier</label>' + sel('ss', b.suppliers.map(function (s) { return s.name; }), form.supplier, 'Pick supplier…', 'New supplier (type it)') + '</div>' +
         '<div><label for="si">Supplier invoice no.</label><input id="si" value="' + esc(form.invoiceNo) + '"></div></div>' +
         '<label>How was it paid?</label><div class="seg" id="spay">' + pays.map(function (p) { return '<button type="button" data-a="spay" data-v="' + p[0] + '" class="' + (form.pay === p[0] ? 'on' : '') + '">' + p[1] + '</button>'; }).join('') + '</div>' +
         '<div class="sec">Items received</div><div class="lines" id="slines">' + form.lines.map(function (l, i) {
@@ -314,7 +338,7 @@
         '<div class="acts"><button class="btn" data-a="ssave" id="ssave">Save stock in</button></div></div>' +
         '<div class="sec">Stock received</div>' + rangeBar('purchases') + '<div id="plist"><div class="empty">Loading…</div></div>';
       bindRange('purchases');
-      $('sd').onchange = function () { form.date = this.value; }; $('ss').oninput = function () { form.supplier = this.value; }; $('si').oninput = function () { form.invoiceNo = this.value; };
+      $('sd').onchange = function () { form.date = this.value; }; $('ss').onchange = function () { form.supplier = this.value === '__new' ? '' : this.value; }; $('ssNew').oninput = function () { form.supplier = this.value; }; $('si').oninput = function () { form.invoiceNo = this.value; };
       $('slines').oninput = $('slines').onchange = function (e) {
         var t = e.target, i = Number(t.dataset.i), f = t.dataset.f; if (!f) return;
         form.lines[i][f] = t.value;
@@ -425,8 +449,8 @@
   VIEWS.statement = function (m) {
     return loadBoot().then(function () {
       var c = st.filter.stmt || '';
-      m.innerHTML = '<div class="toolbar"><div style="flex:3 1 260px"><label for="sc">Customer</label><input id="sc" list="custlist" value="' + esc(c) + '" placeholder="Type the customer\'s name">' + custDatalist() + '</div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="btn" data-a="stmtgo">Show statement</button></div></div><div id="sbody">' + (c ? '<div class="empty">Loading…</div>' : '<div class="empty">Pick a customer to see every invoice and payment with the running balance.</div>') + '</div>';
-      $('sc').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); st.filter.stmt = this.value.trim(); go('statement'); } };
+      m.innerHTML = '<div class="toolbar"><div style="flex:3 1 260px"><label for="sc">Customer</label>' + sel('sc', custNames(), c, 'Pick a customer…') + '</div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="btn" data-a="stmtgo">Show statement</button></div></div><div id="sbody">' + (c ? '<div class="empty">Loading…</div>' : '<div class="empty">Pick a customer to see every invoice and payment with the running balance.</div>') + '</div>';
+      $('sc').onchange = function () { st.filter.stmt = this.value; go('statement'); };
       if (!c) return;
       return read('office.statement', { customer: c }).then(function (d) {
         st.data.stmt = d;
@@ -472,15 +496,15 @@
       var cats = b.expenseCategories.concat(['Transport', 'Fuel', 'Food', 'Rent', 'Electricity', 'Salary', 'Phone and data', 'Repairs', 'Other']).filter(function (c, i, a) { return a.indexOf(c) === i; });
       m.innerHTML = '<div class="card"><h3>Record an expense</h3><div class="grid g3"><div><label for="ed">Date</label><input id="ed" type="date" value="' + esc(f.date) + '"></div><div><label for="ep">Paid to</label><input id="ep" value="' + esc(f.payee) + '"></div><div><label for="eg">Their phone or address</label><input id="eg" value="' + esc(f.gsm) + '"></div></div>' +
         '<label>Paid by</label><div class="seg">' + ['Cash', 'Transfer', 'POS'].map(function (x) { return '<button type="button" data-a="emeth" data-v="' + x + '" class="' + (f.method === x ? 'on' : '') + '">' + x + '</button>'; }).join('') + '</div>' +
-        '<div class="sec">What was paid for</div><datalist id="ecats">' + cats.map(function (c) { return '<option value="' + esc(c) + '">'; }).join('') + '</datalist><div class="lines" id="elines">' + f.lines.map(function (l, i) {
-          return '<div class="ln e"><div><label>Category</label><input list="ecats" data-f="category" data-i="' + i + '" value="' + esc(l.category) + '"></div><div><label>Description</label><input data-f="description" data-i="' + i + '" value="' + esc(l.description) + '"></div>' +
+        '<div class="sec">What was paid for</div><div class="lines" id="elines">' + f.lines.map(function (l, i) {
+          return '<div class="ln e"><div><label>Category</label>' + sel('ec' + i, cats, l.category, 'Pick…', '', ' data-f="category" data-i="' + i + '"') + '</div><div><label>Description</label><input data-f="description" data-i="' + i + '" value="' + esc(l.description) + '"></div>' +
             '<div><label>Amount</label><input data-f="rate" data-i="' + i + '" type="number" step="any" min="0" inputmode="decimal" value="' + esc(l.rate) + '"></div><div><label>Qty</label><input data-f="qty" data-i="' + i + '" type="number" min="1" inputmode="numeric" value="' + esc(l.qty) + '"></div><button type="button" class="x" data-a="edel" data-i="' + i + '" aria-label="Remove line">\u00d7</button></div>'; }).join('') +
         '</div><button type="button" class="btn line sm" data-a="eadd">Add another line</button><label for="en">Notes</label><input id="en" value="' + esc(f.notes) + '">' +
         '<div class="totrow"><span>Total</span><span id="etot">' + money(expTotal(f)) + '</span></div><div class="err" id="eerr"></div><div class="acts"><button class="btn" data-a="esave" id="esave">Save expense</button></div></div>' +
         '<div class="sec">Expenses</div>' + rangeBar('expenses') + '<div id="elist"><div class="empty">Loading…</div></div>';
       bindRange('expenses');
       ['ed', 'ep', 'eg', 'en'].forEach(function (k) { $(k).oninput = $(k).onchange = function () { f[{ ed: 'date', ep: 'payee', eg: 'gsm', en: 'notes' }[k]] = this.value; }; });
-      $('elines').oninput = function (e) { var t = e.target; if (!t.dataset.f) return; f.lines[Number(t.dataset.i)][t.dataset.f] = t.value; $('etot').textContent = money(expTotal(f)); };
+      $('elines').onchange = $('elines').oninput = function (e) { var t = e.target; if (!t.dataset.f) return; f.lines[Number(t.dataset.i)][t.dataset.f] = t.value; $('etot').textContent = money(expTotal(f)); };
       return read('office.expenses', r).then(function (d) {
         $('elist').innerHTML = offNote(d) + (d.expenses.length ? '<div class="grid g2"><div class="card scroll"><table class="tbl"><thead><tr><th>Date</th><th>Paid to</th><th>For</th><th class="r">Amount</th></tr></thead><tbody>' +
           d.expenses.map(function (e) { return '<tr><td>' + niceDay(e.day) + '</td><td>' + esc(e.payee) + '<div class="mono">' + esc(e.status) + ' · ' + esc(e.user) + '</div></td><td>' + e.lines.map(function (l) { return esc(l.category) + (l.description ? ': ' + esc(l.description) : ''); }).join('<br>') + '</td><td class="r">' + money(e.total) + '</td></tr>'; }).join('') +
@@ -534,16 +558,16 @@
       st.data.staff = d.staff;
       var plain = d.staff.filter(function (s) { return s.plainPassword; }).length;
       m.innerHTML = offNote(d) + (plain ? '<div class="card kpi warn" style="margin-bottom:12px"><div class="l">Please check</div><div class="s" style="font-size:13.5px;color:var(--ink)">' + plain + ' staff row' + (plain > 1 ? 's still have' : ' still has') + ' a password written in plain text in the Password column of the staff sheet. The apps use the PIN only. Clear that column in the sheet when you can.</div></div>' : '') +
-        '<div class="toolbar"><div style="flex:0 0 auto"><button class="btn" data-a="staffe" data-s="">Add staff</button></div></div>' +
+        (isSuper() ? '<div class="toolbar"><div style="flex:0 0 auto"><button class="btn" data-a="staffe" data-s="">Add staff</button></div></div>' : '<p class="hint">Only the super admin adds staff and gives PINs. Call AHLIY IMAM Software Solutions for a new staff member or a new PIN.</p>') +
         '<div class="card scroll"><table class="tbl"><thead><tr><th>ID</th><th>Name</th><th>Role</th><th>Phone</th><th>PIN</th></tr></thead><tbody>' + d.staff.map(function (s) {
-          return '<tr class="row" data-a="staffe" data-s="' + esc(s.staffId) + '"><td class="mono">' + esc(s.idn || s.staffId) + '</td><td><b>' + esc(s.name) + '</b></td><td>' + esc(s.role) + ' <span class="pill ' + (s.appRole === 'Owner' ? 'ok' : 'mut') + '">' + (s.appRole === 'Owner' ? 'Owner' : 'Sales rep') + '</span></td><td>' + tel(s.gsm) + '</td><td>' + (s.hasPin ? '<span class="pill ok">Set</span>' : '<span class="pill bad">Not set</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-        '<p class="hint" style="margin-top:10px">Roles listed in the Settings tab as OwnerRoleNames (now CEO) see everything. Everyone else is a sales rep and sees only their own orders.</p>';
+          return '<tr' + (isSuper() ? ' class="row" data-a="staffe" data-s="' + esc(s.staffId) + '"' : '') + '><td class="mono">' + esc(s.idn || s.staffId) + '</td><td><b>' + esc(s.name) + '</b></td><td>' + esc(s.role) + ' <span class="pill ' + (s.appRole === 'Rep' ? 'mut' : 'ok') + '">' + (s.appRole === 'Super' ? 'Super admin' : s.appRole === 'Owner' ? 'Owner' : 'Sales rep') + '</span></td><td>' + tel(s.gsm) + '</td><td>' + (s.hasPin ? '<span class="pill ok">Set</span>' : '<span class="pill bad">Not set</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+        '<p class="hint" style="margin-top:10px">The owner (CEO) sees everything and approves orders. Sales reps work on the OIC phone app and see only their own orders. The super admin also adds staff and gives every PIN.</p>';
     });
   };
   function staffForm(id) {
     var s = id ? st.data.staff.filter(function (x) { return x.staffId === id; })[0] : { staffId: '', name: '', role: 'Sales Reps', gsm: '', address: '' };
     openModal('<h2>' + (id ? esc(s.name) : 'Add a staff member') + '</h2><form id="sf"><label for="sn">Staff name (used to sign in)</label><input id="sn" value="' + esc(s.name) + '">' +
-      '<div class="grid g2"><div><label for="sr">Role</label><input id="sr" list="roles" value="' + esc(s.role) + '"><datalist id="roles"><option value="CEO"><option value="Manager"><option value="Sales Reps"></datalist></div>' +
+      '<div class="grid g2"><div><label for="sr">Role</label>' + sel('sr', ['CEO', 'Manager', 'Sales Reps', 'Super Admin'], s.role) + '</div>' +
       '<div><label for="sg">WhatsApp phone</label><input id="sg" type="tel" value="' + esc(s.gsm) + '"></div></div><label for="sa">Address</label><input id="sa" value="' + esc(s.address) + '">' +
       '<label for="sp">' + (id ? 'New PIN (leave empty to keep the old one)' : 'PIN (4 to 8 digits)') + '</label><input id="sp" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">' +
       '<p class="hint">The PIN is kept only as a scrambled code. Tell the staff member their PIN in person.</p><div class="err" id="serr2"></div><div class="acts"><button type="button" class="btn line" data-a="close">Cancel</button><button class="btn" id="stsave">Save staff</button></div></form>');
@@ -564,7 +588,7 @@
         '<div class="card" style="margin-top:12px"><h3>Customers app link</h3><p class="hint">Customers open this link on their phone and sign in with their customer ID and the PIN you give them. Orders they send wait for your approval in Current orders.</p><div class="mono">' + esc(link) + '</div></div>' +
         '<div class="sec">Requests and messages</div>' + (rq.length ? '<div class="card scroll"><table class="tbl"><thead><tr><th>Time</th><th>Customer</th><th>Request</th><th>Status</th><th></th></tr></thead><tbody>' + rq.map(function (r) {
           return '<tr><td>' + niceTime(r.time) + '</td><td>' + esc(r.customer) + '<div>' + tel(r.gsm) + '</div></td><td><b>' + esc(r.kind) + '</b><div>' + esc(r.text) + '</div>' + (r.reply ? '<div class="mono">Reply: ' + esc(r.reply) + '</div>' : '') + '</td><td><span class="pill ' + (r.status === 'Done' ? 'ok' : 'warn') + '">' + esc(r.status) + '</span></td><td class="r">' + (r.status === 'Done' ? '' : '<button class="btn sm" data-a="rqdone" data-r="' + esc(r.id) + '">Reply and close</button>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="empty">No request yet.</div>') +
-        '<div class="sec">Who can sign in</div><div class="toolbar"><div style="flex:3 1 260px"><label for="apc">Customer</label><input id="apc" list="custlist" placeholder="Type the customer\'s name">' + custDatalist() + '</div><div><label for="app">New app PIN (6 digits)</label><input id="app" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="btn" data-a="apset">Give app access</button></div></div><div class="err" id="aperr"></div>' +
+        '<div class="sec">Who can sign in</div>' + (isSuper() ? '' : '<p class="hint">Only the super admin gives customers an app PIN. You can block or allow a customer here.</p>') + '<div class="toolbar"' + (isSuper() ? '' : ' hidden') + '><div style="flex:3 1 260px"><label for="apc">Customer</label>' + sel('apc', custNames(), '', 'Pick a customer…') + '</div><div><label for="app">New app PIN (6 digits)</label><input id="app" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></div><div style="flex:0 0 auto"><label>&nbsp;</label><button class="btn" data-a="apset">Give app access</button></div></div><div class="err" id="aperr"></div>' +
         (ac.length ? '<div class="card scroll"><table class="tbl"><thead><tr><th>ID</th><th>Customer</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>' + ac.map(function (a) {
           return '<tr><td class="mono">' + esc(a.id) + '</td><td>' + esc(a.name) + '</td><td><span class="pill ' + (a.status === 'Active' ? 'ok' : 'bad') + '">' + esc(a.status) + '</span></td><td>' + (a.last ? niceTime(a.last) : '-') + '</td><td class="r"><button class="btn line sm" data-a="apblock" data-c="' + esc(a.id) + '" data-v="' + (a.status === 'Active' ? 'Blocked' : 'Active') + '">' + (a.status === 'Active' ? 'Block' : 'Allow again') + '</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="empty">No customer has app access yet.</div>');
     });
@@ -572,9 +596,13 @@
 
   /* ---------------- clicks ---------------- */
   document.addEventListener('click', function (e) {
+    if (window.AJC_OIC_ON) return;                                        // demo page: the OIC calculator is on screen
     var b = e.target.closest('[data-a]'); if (!b || !b.dataset.a) return;
     var a = b.dataset.a;
     if (a === 'go') return go(b.dataset.p);
+    // Staff who look after customers take the customer's call and enter the order on the OIC calculator.
+    // The order waits in Current orders until the owner approves it; stock leaves only then.
+    if (a === 'neworder') { if (window.AJC_REP_HANDOFF) return window.AJC_REP_HANDOFF(st.me.name, st.demoPin, true); location.href = '../'; return; }
     if (a === 'close') return closeModal();
     if (a === 'signout') return signOut(false);
     if (a === 'refresh') { flush(); loadBoot(true).then(function () { go(st.page); }); return; }
@@ -624,7 +652,7 @@
     }).catch(function (e) { if (st.me) { shell(); $('main').innerHTML = '<div class="empty">' + esc(friendly(e)) + '</div>'; } });
   }
   var saved = LS.get('session');
-  if (saved && saved.token && Date.now() - saved.at < 6 * 3600 * 1000) { st.token = saved.token; st.me = saved.me; start(); }
+  if (saved && saved.token && saved.me && saved.me.role === 'Owner' && Date.now() - saved.at < 6 * 3600 * 1000) { st.token = saved.token; st.me = saved.me; start(); }
   else loginView('');
   window.AJC_OFFICE = { go: go, state: function () { return st; } };
   if ('serviceWorker' in navigator && !window.AJC_DEMO_SERVER) navigator.serviceWorker.register('../sw.js').catch(function () {});   // offline copy of this page

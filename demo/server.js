@@ -33,6 +33,7 @@
     { id: '230305', name: 'Fatima Aliyu', gsm: '08000000105', address: 'Tarauni, Kano', gender: 'Female', contact: '' }
   ];
   var STAFF = [
+    { staffId: '0', idn: 'STAFF/000', name: 'Imam Lawal Abubakar', role: 'Super Admin', gsm: '08000000009', address: 'Kano', pin: '9999' },
     { staffId: '1', idn: 'STAFF/001', name: 'Auwal Jogana', role: 'CEO', gsm: '08000000001', address: 'Kano', pin: '1111' },
     { staffId: '2', idn: 'STAFF/002', name: 'Rep Musa', role: 'Sales Reps', gsm: '08000000002', address: 'Kano', pin: '2222' },
     { staffId: '3', idn: 'STAFF/003', name: 'Rep Aisha', role: 'Sales Reps', gsm: '08000000003', address: 'Kano', pin: '3333' }
@@ -155,8 +156,9 @@
       var t = 0, lines = b.lines.map(function (l) { var a = r2(l.rate * (l.qty || 1)); t += a; return { category: l.category, description: l.description, rate: l.rate, qty: l.qty, amount: a }; });
       EXP.push({ id: b.id, day: b.date || day(new Date()), payee: b.payee || 'Not named', gsm: b.gsm, user: me.name, status: b.method, notes: b.notes, lines: lines, total: r2(t) }); return { ok: true, id: b.id, total: r2(t) };
     },
-    'office.staff': function () { return { ok: true, staff: STAFF.map(function (s) { return { staffId: s.staffId, idn: s.idn, name: s.name, gsm: s.gsm, role: s.role, appRole: s.role === 'CEO' ? 'Owner' : 'Rep', address: s.address, hasPin: !!s.pin, plainPassword: false }; }) }; },
-    'office.saveStaff': function (b) {
+    'office.staff': function () { return { ok: true, staff: STAFF.map(function (s) { return { staffId: s.staffId, idn: s.idn, name: s.name, gsm: s.gsm, role: s.role, appRole: appRole(s.role), address: s.address, hasPin: !!s.pin, plainPassword: false }; }) }; },
+    'office.saveStaff': function (b, me) {
+      if (!me.super) return fail('SUPER_ONLY', 'Only the super admin adds staff and gives PINs.');
       var s = b.staffId ? STAFF.filter(function (x) { return x.staffId === b.staffId; })[0] : null;
       if (!s && !b.pin) return fail('PIN_REQUIRED', 'Give the new staff member a PIN.');
       if (b.pin && !/^\d{4,8}$/.test(b.pin)) return fail('BAD_PIN', 'PIN must be 4 to 8 digits.');
@@ -174,7 +176,8 @@
     'office.custRequests': function () { return { ok: true, requests: REQS.slice().sort(function (a, b) { return (a.status === 'Done' ? 1 : 0) - (b.status === 'Done' ? 1 : 0) || b.time.localeCompare(a.time); }) }; },
     'office.custRequestDone': function (b, me) { var r = REQS.filter(function (x) { return x.id === b.id; })[0]; r.status = 'Done'; r.reply = b.reply || ''; return { ok: true }; },
     'office.custAccess': function () { return { ok: true, access: ACCESS.map(function (a) { return { id: a.id, name: a.name, status: a.status, last: a.last }; }), appOrders: ORDERS.filter(function (o) { return o.rep === 'Customers app'; }).length }; },
-    'office.custPin': function (b) {
+    'office.custPin': function (b, me) {
+      if (!b.status && !me.super) return fail('SUPER_ONLY', 'Only the super admin gives customers an app PIN.');
       if (b.status) { ACCESS.forEach(function (a) { if (a.id === b.id) a.status = b.status; }); return { ok: true }; }
       var c = CUSTOMERS.filter(function (x) { return x.name.toLowerCase() === String(b.customer).toLowerCase() || x.id === b.customer; })[0]; if (!c) return fail('NOT_FOUND', 'Pick a customer from the list.');
       var a = ACCESS.filter(function (x) { return x.id === c.id; })[0]; if (!a) { a = { id: c.id, name: c.name }; ACCESS.push(a); } a.pin = b.pin; a.status = 'Active'; return { ok: true, id: c.id, name: c.name };
@@ -187,22 +190,151 @@
       ORDERS.forEach(function (o) { if (o.customer !== me.name || o.status !== 'Active') return; if (counts(o)) bal += o.balance; orders.push({ orderId: o.orderId, day: o.day, time: o.serverTime, total: o.total, paid: o.paid, balance: o.balance, approval: o.approval, payStatus: o.payStatus, fromApp: o.rep === 'Customers app', items: o.items }); });
       orders.sort(function (a, b) { return b.time.localeCompare(a.time); });
       return { ok: true, me: me, balance: r2(bal), orders: orders, prices: ITEMS.filter(function (i) { return i.active !== 'No'; }).map(function (i) { return { code: i.code, name: i.name, category: i.category, price: i.price }; }),
-        requests: REQS.filter(function (r) { return r.customerId === me.id; }).slice().reverse(), shop: { phone: '08000000001', whatsapp: '' }, today: day(new Date()) };
+        requests: REQS.filter(function (r) { return r.customerId === me.id; }).slice().reverse(), shop: { phone: '08000000001', whatsapp: '' }, today: day(new Date()),
+        ledger: statement(me.name).rows.map(function (x) { return Object.assign({ day: String(x.time).slice(0, 10) }, x); }) };
     },
     'customer.order': function (b, me) { var lines = b.items.map(function (l) { return line(l.code, l.qty); }); var o = addOrder(new Date(), 'Customers app', me.name, lines); return { ok: true, orderId: o.orderId, total: o.total }; },
     'customer.request': function (b, me) { REQS.push({ id: 'REQ' + uid(), time: stamp(new Date()), customerId: me.id, customer: me.name, gsm: me.gsm, kind: b.kind, text: b.text, status: 'Open', reply: '' }); return { ok: true }; },
     'customer.statement': function (b, me) { return statement(me.name); },
     'customer.logout': function () { return { ok: true }; }
   };
+  // ---- the OIC phone app's sync API (same answers as Code.gs v2.1) ----
+  // A small SHA-256, so PIN checks work even where the browser's crypto.subtle is not available.
+  function sha256(ascii) {
+    function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
+    var mp = Math.pow, mw = mp(2, 32), i, j, res = '', words = [], blen = ascii.length * 8, hash = sha256.h = sha256.h || [], k = sha256.k = sha256.k || [], pl = k.length, isC = {};
+    for (var c = 2; pl < 64; c++) { if (!isC[c]) { for (i = 0; i < 313; i += c) isC[i] = c; hash[pl] = (mp(c, .5) * mw) | 0; k[pl++] = (mp(c, 1 / 3) * mw) | 0; } }
+    ascii += '\x80'; while (ascii.length % 64 - 56) ascii += '\x00';
+    for (i = 0; i < ascii.length; i++) { j = ascii.charCodeAt(i); if (j >> 8) return ''; words[i >> 2] |= j << ((3 - i) % 4) * 8; }
+    words[words.length] = ((blen / mw) | 0); words[words.length] = blen;
+    hash = hash.slice(0, 8);
+    for (j = 0; j < words.length;) {
+      var w = words.slice(j, j += 16), oh = hash; hash = hash.slice(0, 8);
+      for (i = 0; i < 64; i++) {
+        var w15 = w[i - 15], w2 = w[i - 2], a = hash[0], e = hash[4];
+        var t1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i] + (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+        var t2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+        hash = [(t1 + t2) | 0].concat(hash); hash[4] = (hash[4] + t1) | 0;
+      }
+      for (i = 0; i < 8; i++) hash[i] = (hash[i] + oh[i]) | 0;
+    }
+    for (i = 0; i < 8; i++) for (j = 3; j + 1; j--) { var b = (hash[i] >> (j * 8)) & 255; res += ((b < 16) ? 0 : '') + b.toString(16); }
+    return res;
+  }
+  function utf8(s) { return unescape(encodeURIComponent(s)); }
+  function appRole(r) { return r === 'Super Admin' ? 'Super' : (r === 'CEO' ? 'Owner' : 'Rep'); }
+  var SALT = 'demo-salt';
+  function pinHash(name, pin) { return sha256(utf8(SALT + '|' + String(name).trim().toLowerCase() + '|' + String(pin).trim())); }
+  window.AJC_SHA256 = function (s) { return sha256(utf8(s)); };
+  function oicAuth(b) {
+    var s = STAFF.filter(function (x) { return x.name.toLowerCase() === String(b.staff || '').trim().toLowerCase() && x.pin === String(b.pin || '').trim(); })[0];
+    return s ? { name: s.name, role: s.role === 'CEO' || s.role === 'Super Admin' ? 'Owner' : 'Rep' } : null;
+  }
+  function recalc(o) {
+    var paid = 0; PAYS.forEach(function (p) { if (p.orderId === o.orderId) paid += p.amount; });
+    o.paid = r2(paid);
+    if (o.status === 'Deleted' || o.approval === 'Rejected' || o.approval === 'Reversed') { o.balance = 0; o.payStatus = 'Void'; return; }
+    o.balance = r2(o.total - o.paid); o.payStatus = o.balance < -0.005 ? 'Overpaid' : o.balance <= 0.005 ? 'Paid' : o.paid > 0.005 ? 'Partial' : 'Unpaid';
+  }
+  var OIC = {
+    getUpdates: function (b, me) {
+      return { ok: true, serverTime: Date.now(), salt: SALT,
+        items: ITEMS.map(function (i) { return { 'Item Code': i.code, 'Name': i.name, 'Category': i.category, 'Status': 'Product', 'Price': i.cost, 'Sales Price': i.price, 'Discount Price': i.d50, 'Discount N1': i.dN1, 'Re-Order QTY': i.reorder, 'Unit': i.unit, 'ProductNoSort': i.sort, 'UpdatedAt': Date.now(), 'Active': i.active }; }),
+        customers: CUSTOMERS.filter(function (c) { return c.id !== '230180'; }).map(function (c) { return { 'ID': c.id, 'CustomerName': c.name, 'GSM Number': c.gsm, 'Address': c.address, 'UpdatedAt': Date.now() }; }),
+        staff: STAFF.filter(function (s) { return me.role === 'Owner' || s.name === me.name; }).map(function (s) { return { name: s.name, role: s.role === 'CEO' || s.role === 'Super Admin' ? 'Owner' : 'Rep', pinHash: pinHash(s.name, s.pin) }; }),
+        openInvoices: ORDERS.filter(function (o) { return o.status === 'Active' && o.balance > 0.005; }).map(function (o) { return { orderId: o.orderId, dateTime: o.dateTime, rep: o.rep, customer: o.customer, gsm: o.gsm, total: o.total, paid: o.paid, balance: o.balance, approval: o.approval }; }),
+        orderStatus: ORDERS.filter(function (o) { return o.rep === me.name && o.approval; }).map(function (o) { return { orderId: o.orderId, approval: o.approval, reason: o.reason || '' }; }),
+        stock: ITEMS.map(function (i) { return { code: i.code, available: i.stock }; }) };
+    },
+    syncAll: function (b, me) {
+      var res = { ok: true, serverTime: Date.now(), acceptedOrders: [], rejectedOrders: [], acceptedPayments: [], rejectedPayments: [], balances: {}, warnings: [] }, touched = {};
+      function find(id) { return ORDERS.filter(function (o) { return o.orderId === id; })[0]; }
+      (b.orders || []).forEach(function (o) {
+        var have = find(o.orderId);
+        if (have) {
+          if (o.status === 'Deleted' && have.status !== 'Deleted') {
+            if (me.role !== 'Owner') return res.rejectedOrders.push({ id: o.orderId, error: 'OWNER_ONLY', message: 'Only the owner can delete a synced order.' });
+            if (/^(Approved|Reversed)$/.test(have.approval)) return res.rejectedOrders.push({ id: o.orderId, error: 'ORDER_APPROVED', message: 'Approved orders cannot be deleted. Ask the owner to reverse the order.' });
+            if (Math.abs(have.paid) > 0.005) return res.rejectedOrders.push({ id: o.orderId, error: 'HAS_PAYMENTS', message: 'Reverse its payments first.' });
+            have.status = 'Deleted'; have.reason = o.reason || ''; recalc(have);
+          }
+          return res.acceptedOrders.push(o.orderId);
+        }
+        if (me.role !== 'Owner' && o.rep !== me.name) return res.rejectedOrders.push({ id: o.orderId, error: 'REP_MISMATCH', message: 'Log in as ' + o.rep + ' to sync this order.' });
+        var t = new Date(o.dateTime || Date.now()), disc = 0, c = CUSTOMERS.filter(function (x) { return x.name === o.customer; })[0];
+        (o.items || []).forEach(function (l) { if (l.listPrice > l.price) disc += (l.listPrice - l.price) * l.qty; });
+        var n = { orderId: o.orderId, dateTime: t.toISOString(), serverTime: stamp(new Date()), day: day(new Date()), rep: o.rep, customer: o.customer, gsm: o.gsm || (c ? c.gsm : ''),
+                  total: r2(o.total), paid: 0, balance: r2(o.total), discount: r2(disc), items: o.items, approval: o.status === 'Deleted' ? '' : 'Awaiting approval', approvedAt: '',
+                  status: o.status === 'Deleted' ? 'Deleted' : 'Active', payStatus: 'Unpaid', reason: o.reason || '' };
+        ORDERS.push(n); recalc(n); touched[n.orderId] = 1; res.acceptedOrders.push(o.orderId);
+      });
+      (b.payments || []).forEach(function (p) {
+        if (PAYS.some(function (x) { return x.paymentId === p.paymentId; })) return res.acceptedPayments.push(p.paymentId);
+        var o = find(p.orderId);
+        if (!o) return res.rejectedPayments.push({ id: p.paymentId, error: 'ORDER_NOT_FOUND', message: 'Order not on server yet. Keep pending.' });
+        if (o.status !== 'Active') return res.rejectedPayments.push({ id: p.paymentId, error: 'ORDER_DELETED', message: 'Order is deleted.' });
+        if (o.approval === 'Rejected' || o.approval === 'Reversed') return res.rejectedPayments.push({ id: p.paymentId, error: 'ORDER_REJECTED', message: 'Order was ' + o.approval.toLowerCase() + ' by the owner.' });
+        var amt, t = new Date(p.dateTime || Date.now());
+        if (p.type === 'Reversal') {
+          var orig = PAYS.filter(function (x) { return x.paymentId === p.reversalOf; })[0];
+          if (!orig) return res.rejectedPayments.push({ id: p.paymentId, error: 'ORIGINAL_NOT_FOUND', message: 'Original payment not on server yet. Keep pending.' });
+          if (PAYS.some(function (x) { return x.reversalOf === p.reversalOf; })) return res.rejectedPayments.push({ id: p.paymentId, error: 'ALREADY_REVERSED', message: 'Already reversed.' });
+          if (me.role !== 'Owner' && !(orig.rep === me.name && orig.day === day(t))) return res.rejectedPayments.push({ id: p.paymentId, error: 'REVERSAL_NOT_ALLOWED', message: 'Reps may reverse their own payment on the same day only. Ask the owner.' });
+          amt = -orig.amount;
+        } else {
+          if (['Cash', 'Transfer', 'POS'].indexOf(p.method) < 0 || !(Number(p.amount) > 0)) return res.rejectedPayments.push({ id: p.paymentId, error: 'BAD_AMOUNT', message: 'Check the amount and method.' });
+          if (p.method !== 'Cash' && !String(p.reference || '').trim()) return res.rejectedPayments.push({ id: p.paymentId, error: 'REFERENCE_REQUIRED', message: 'Transfer and POS need a reference.' });
+          amt = r2(Number(p.amount));
+        }
+        PAYS.push({ paymentId: p.paymentId, orderId: o.orderId, dateTime: t.toISOString(), serverTime: stamp(new Date()), day: day(new Date()), rep: p.rep, customer: o.customer, method: p.method, amount: amt,
+                    reference: p.reference || '', type: p.type === 'Reversal' ? 'Reversal' : 'Payment', reversalOf: p.reversalOf || '', reason: p.reason || '' });
+        recalc(o); touched[o.orderId] = 1; res.acceptedPayments.push(p.paymentId);
+      });
+      Object.keys(touched).forEach(function (id) {
+        var o = find(id); res.balances[id] = { paid: o.paid, balance: o.balance, status: o.payStatus };
+        if (o.customer.toLowerCase() === 'walk-in' && o.status === 'Active' && o.approval === 'Awaiting approval' && o.payStatus === 'Paid') {
+          var a = approve(o, 'AUTO'); if (!a.ok) res.warnings.push({ orderId: id, warning: 'AUTO_APPROVE_FAILED', message: a.message });
+        }
+      });
+      return res;
+    },
+    getPayments: function (b, me) {
+      var rev = {}; PAYS.forEach(function (p) { if (p.type === 'Reversal') rev[p.reversalOf] = 1; });
+      return { ok: true, orderId: b.orderId, payments: PAYS.filter(function (p) { return p.orderId === b.orderId && (me.role === 'Owner' || p.rep === me.name); })
+        .map(function (p) { return { paymentId: p.paymentId, orderId: p.orderId, dateTime: p.dateTime, rep: p.rep, method: p.method, amount: p.amount, reference: p.reference, type: p.type, reversalOf: p.reversalOf || '', reversed: !!rev[p.paymentId] }; }) };
+    },
+    getApprovals: function () {
+      var aw = [], ap = [];
+      ORDERS.forEach(function (o) {
+        if (o.status !== 'Active') return;
+        if (o.approval === 'Awaiting approval') {
+          var need = {}, short = []; o.items.forEach(function (l) { need[l.code] = (need[l.code] || 0) + l.qty; });
+          Object.keys(need).forEach(function (c) { var it = item(c); if (it && it.stock < need[c]) short.push(c + ': needs ' + need[c] + ', has ' + it.stock); });
+          aw.push(Object.assign({}, o, { short: short }));
+        } else if (o.approval === 'Approved') ap.push(o);
+      });
+      return { ok: true, awaiting: aw, approved: ap.slice().reverse() };
+    }
+  };
+  OIC.approveOrder = function (b) { var o = ORDERS.filter(function (x) { return x.orderId === b.orderId; })[0]; if (!o || o.approval !== 'Awaiting approval') return fail('NOT_AWAITING', 'This order is not awaiting approval.'); return approve(o, 'Auwal Jogana'); };
+  OIC.rejectOrder = function (b) { return H['office.reject'](b); };
+  OIC.reverseOrder = function (b) { return H['office.reverse'](b); };
+  var OIC_OWNER = { getApprovals: 1, approveOrder: 1, rejectOrder: 1, reverseOrder: 1 };
+
   window.AJC_DEMO_SERVER = function (body) {
     return new Promise(function (resolve) {
       setTimeout(function () {
         var a = String(body.action), res;
         try {
-          if (a === 'office.login') {
+          if (OIC[a]) {
+            var who = oicAuth(body);
+            if (!who) res = fail('BAD_LOGIN', 'Wrong staff name or PIN.');
+            else if (OIC_OWNER[a] && who.role !== 'Owner') res = fail('OWNER_ONLY', 'Only the owner can do this.');
+            else res = OIC[a](body, who);
+          } else if (a === 'office.login') {
             var s = STAFF.filter(function (x) { return x.name.toLowerCase() === String(body.staff).trim().toLowerCase(); })[0];
             if (!s || s.pin !== String(body.pin)) res = fail('BAD_LOGIN', 'Wrong staff name or PIN.');
-            else { var t = uid() + uid() + uid() + uid() + uid() + uid() + uid() + uid(); TOKENS[t] = { name: s.name, role: s.role === 'CEO' ? 'Owner' : 'Rep' }; res = { ok: true, token: t, name: s.name, role: TOKENS[t].role }; }
+            else { var t = uid() + uid() + uid() + uid() + uid() + uid() + uid() + uid(); TOKENS[t] = { name: s.name, role: s.role === 'CEO' || s.role === 'Super Admin' ? 'Owner' : 'Rep', super: s.role === 'Super Admin' }; res = { ok: true, token: t, name: s.name, role: TOKENS[t].role, super: TOKENS[t].super }; }
           } else if (a === 'customer.login') {
             var c = ACCESS.filter(function (x) { return x.id === String(body.customerId).trim(); })[0];
             if (!c || c.pin !== String(body.pin)) res = fail('BAD_LOGIN', 'Wrong customer ID or PIN.');

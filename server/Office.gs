@@ -43,6 +43,7 @@ function officeRoute_(req) {
     var staff = officeStaff_(req.token);
     if (a === 'office.logout') { CacheService.getScriptCache().remove('otok:' + req.token); return { ok: true }; }
     if (OFFICE.OWNER_ONLY.indexOf(a) >= 0) needOwner_(staff);
+    if (a === 'office.saveStaff' || (a === 'office.custPin' && !req.status)) needSuper_(staff);
     var fn = {
       'office.boot': officeBoot_, 'office.overview': officeOverview_, 'office.orders': officeOrders_,
       'office.order': officeOrder_, 'office.payments': officePayments_, 'office.debtors': officeDebtors_,
@@ -68,11 +69,20 @@ function officeRoute_(req) {
 
 function officeLogin_(req) {
   var staff = authenticate_(req);                    // name + PIN + device id, 5 wrong PINs = 10-minute lock
+  // Super admin (AHLIY IMAM Software Solutions): StaffRole "Super Admin". Sees all the owner sees, and alone adds staff and gives PINs.
+  staff.super = oIsSuper_(staff.name);
+  if (staff.super) staff.role = 'Owner';
   var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   CacheService.getScriptCache().put('otok:' + token, JSON.stringify(staff), OFFICE.TOKEN_SEC);
   logAction_(staff.name, 'officeLogin', '');
-  return { ok: true, token: token, name: staff.name, role: staff.role, version: OFFICE.VERSION };
+  return { ok: true, token: token, name: staff.name, role: staff.role, super: !!staff.super, version: OFFICE.VERSION };
 }
+function oIsSuper_(name) {
+  var t = oTable_(CFG.SHEETS.STAFF), key = String(name || '').trim().toLowerCase(), hit = false;
+  if (t) t.values.forEach(function (r) { if (String(oGet_(t, r, 'Staff Name')).trim().toLowerCase() === key && /^super\s*admin$/i.test(String(oGet_(t, r, 'StaffRole')).trim())) hit = true; });
+  return hit;
+}
+function needSuper_(staff) { if (!staff || !staff.super) throw fail_('SUPER_ONLY', 'Only the super admin adds staff and gives PINs.'); }
 function officeStaff_(token) {
   if (!/^[a-f0-9]{64}$/.test(String(token || ''))) throw fail_('SIGNED_OUT', 'Please sign in again.');
   var raw = CacheService.getScriptCache().get('otok:' + token);
@@ -514,7 +524,7 @@ function officeStaffList_(req, staff) {
   t.values.forEach(function (r) {
     var n = String(oGet_(t, r, 'Staff Name')).trim(); if (!n) return;
     out.push({ staffId: String(oGet_(t, r, 'StaffID')), idn: String(oGet_(t, r, 'Staff IDN') || ''), name: n,
-               gsm: String(oGet_(t, r, 'WhatsApp GSM') || ''), role: String(oGet_(t, r, 'StaffRole') || ''), appRole: normalizeRole_(oGet_(t, r, 'StaffRole')),
+               gsm: String(oGet_(t, r, 'WhatsApp GSM') || ''), role: String(oGet_(t, r, 'StaffRole') || ''), appRole: /^super\s*admin$/i.test(String(oGet_(t, r, 'StaffRole')).trim()) ? 'Super' : normalizeRole_(oGet_(t, r, 'StaffRole')),
                address: String(oGet_(t, r, 'Address') || ''), hasPin: !!oGet_(t, r, 'PinHash'),
                plainPassword: !!String(oGet_(t, r, 'Password') || '').trim() });     // only a warning flag, never the value
   });
@@ -647,7 +657,10 @@ function customerBoot_(req, me) {
                 status: String(oGet_(rq, r, 'Status')), reply: String(oGet_(rq, r, 'Reply') || '') });
   });
   reqs.sort(function (x, y) { return y.time.localeCompare(x.time); });
-  return { ok: true, me: me, prices: prices, orders: orders.slice(0, 60), balance: round2_(bal), requests: reqs.slice(0, 40), shop: shop, today: oToday_() };
+  // Bank-style account page: every order and payment with the running balance (newest 400 lines).
+  var led = officeStatement_({ customer: me.name }, { name: me.name, role: 'Owner' });
+  return { ok: true, me: me, prices: prices, orders: orders.slice(0, 60), balance: round2_(bal), requests: reqs.slice(0, 40), shop: shop, today: oToday_(),
+           ledger: led.rows.slice(-400).map(function (x) { return { time: String(x.time), day: x.day || String(x.time).slice(0, 10), kind: x.kind, ref: x.ref, debit: x.debit, credit: x.credit, balance: x.balance, note: String(x.note || '') }; }) };
 }
 // An order from the Customers app: priced on the server at the Normal price, waits for the owner's approval.
 function customerOrder_(req, me) {
