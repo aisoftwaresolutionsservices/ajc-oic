@@ -1,9 +1,10 @@
 /* sw.js - keeps a copy of every app file so OIC opens with no signal.
    RULE: every time you change ANY file in this list, change CACHE_VERSION,
    or phones keep showing the old copy. */
-var CACHE_VERSION = 'oic-v2.2.0';
+var CACHE_VERSION = 'oic-v2.4.2-ajc';
 var FILES = ['./', './index.html', './app.js', './settings.js', './db.js', './ids.js', './pin.js',
-             './store.js', './sync.js', './logo.jpg', './manifest.json', './icon-192.png', './icon-512.png'];
+             './store.js', './sync.js', './logo.jpg', './manifest.json', './icon-192.png', './icon-512.png',
+             './ais.jpg', './office/', './office/index.html', './office/app.js', './customer/', './customer/index.html', './customer/app.js'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE_VERSION).then(function (c) { return c.addAll(FILES); }));

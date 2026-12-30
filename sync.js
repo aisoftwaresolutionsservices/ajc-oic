@@ -18,10 +18,10 @@ var OICsync = (function () {
   }
   function clean(rec) {                       // never send the phone-only fields
     var c = {};
-    Object.keys(rec).forEach(function (k) { if (k !== 'sync' && k !== 'error' && k !== 'prevSync' && k !== 'stub') c[k] = rec[k]; });
+    Object.keys(rec).forEach(function (k) { if (k !== 'sync' && k !== 'error' && k !== 'prevSync' && k !== 'stub' && k !== 'approval' && k !== 'approvalReason') c[k] = rec[k]; });
     return c;
   }
-  function fail(res) { return new Error(res.error + (res.message ? ': ' + res.message : '')); }
+  function fail(res) { var e = new Error(res.error + (res.message ? ': ' + res.message : '')); e.code = res.error; return e; }
 
   function pending(store) {
     return OICdb.getAll(store).then(function (a) {
@@ -76,12 +76,24 @@ var OICsync = (function () {
       var custs = res.customers.map(function (r) { return Object.assign({ k: keyOf(r, OIC_SETTINGS.CUST_KEY) }, r); });
       var staff = res.staff.map(function (s) { return { k: s.name.toLowerCase(), name: s.name, role: s.role, pinHash: s.pinHash }; });
       var open = res.openInvoices;
+      var stat = res.orderStatus || [];            // v2.3: the owner's decision on this person's orders
+      var stk = {}; (res.stock || []).forEach(function (x) { stk[x.code] = x.available; });   // v2.3: stock as of this sync
       return OICdb.putMany('items', items)
         .then(function () { return OICdb.putMany('customers', custs); })
         .then(function () { return OICdb.clear('staff'); })
         .then(function () { return OICdb.putMany('staff', staff); })
         .then(function () { return OICdb.clear('openInvoices'); })
         .then(function () { return OICdb.putMany('openInvoices', open); })
+        .then(function () {
+          return Promise.all(stat.map(function (st) {
+            return OICdb.get('orders', st.orderId).then(function (rec) {
+              if (!rec) return;
+              rec.approval = st.approval; rec.approvalReason = st.reason || '';
+              return OICdb.put('orders', rec);
+            });
+          }));
+        })
+        .then(function () { return (res.stock && res.stock.length) ? OICdb.put('meta', { key: 'stock', value: stk, at: res.serverTime }) : null; })
         .then(function () { return OICdb.put('meta', { key: 'salt', value: res.salt }); })
         .then(function () { return OICdb.put('meta', { key: 'lastSync', value: res.serverTime }); })
         .then(function () { return { items: items.length, customers: custs.length, open: open.length }; });
@@ -102,5 +114,17 @@ var OICsync = (function () {
     });
   }
 
-  return { syncNow: syncNow, getPayments: getPayments, call: call };
+  // v2.3: Owner only, online only. The server decides again; these are just the calls.
+  function owner(action, session, extra) {
+    return OICids.deviceId().then(function (dev) {
+      return call(Object.assign(auth(session, dev), { action: action }, extra || {}));
+    }).then(function (res) { if (!res.ok) throw fail(res); return res; });
+  }
+  function getApprovals(session) { return owner('getApprovals', session); }
+  function approve(session, orderId) { return owner('approveOrder', session, { orderId: orderId }); }
+  function reject(session, orderId, reason) { return owner('rejectOrder', session, { orderId: orderId, reason: reason }); }
+  function reverse(session, orderId, reason) { return owner('reverseOrder', session, { orderId: orderId, reason: reason }); }
+
+  return { syncNow: syncNow, getPayments: getPayments, call: call,
+           getApprovals: getApprovals, approve: approve, reject: reject, reverse: reverse };
 })();
