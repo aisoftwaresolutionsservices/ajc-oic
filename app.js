@@ -18,7 +18,7 @@
 
   var session = null;                      // { staff, pin, role }
   var PRODUCTS = [], CATEGORIES = [], activeCategory = null, customers = [];
-  var qty = {}, priceMode = {};
+  var qty = {}, priceMode = {}, lineMode = {};   // priceMode: the price button on now (per network); lineMode: the price each line was entered at
   var syncing = false, reportFilter = 'all';
   var inv = null;                          // the invoice being confirmed
   var payChoice = null, payMethod = 'Cash';
@@ -27,7 +27,10 @@
 
   var brandFor = function (c) { return BRAND_COLORS[c] || DEFAULT_BRAND; };
   var modeFor = function (c) { return priceMode[c] || 'normal'; };
-  function priceFor(p) { var m = modeFor(p.category); return m === 'discount50k' ? p.discountPrice : m === 'discountN1' ? p.discountN1Price : p.salesPrice; }
+  // A line keeps the price type that was on when its quantity was typed or tapped. Pressing another price
+  // button changes only the lines touched after it; lines with no quantity show the button's price.
+  function lineModeOf(p) { return (qty[p.id] || 0) > 0 && lineMode[p.id] ? lineMode[p.id] : modeFor(p.category); }
+  function priceFor(p) { var m = lineModeOf(p); return m === 'discount50k' ? p.discountPrice : m === 'discountN1' ? p.discountN1Price : p.salesPrice; }
 
   // Total discount on an invoice: (normal price - price charged) x quantity, added up. Older orders without listPrice show none.
   function discountOf(items) {
@@ -87,7 +90,7 @@
 
   $('logoutBtn').onclick = function () {
     if (!confirm('Log out? Quantities not yet saved on this order will be cleared.')) return;
-    session = null; Object.keys(qty).forEach(function (k) { qty[k] = 0; }); Object.keys(priceMode).forEach(function (k) { delete priceMode[k]; });
+    session = null; Object.keys(qty).forEach(function (k) { qty[k] = 0; }); Object.keys(priceMode).forEach(function (k) { delete priceMode[k]; }); lineMode = {};
     $('app').style.display = 'none'; $('reportScreen').style.display = 'none'; $('loginScreen').style.display = 'flex';
     $('approvalsBtn').style.display = 'none'; $('approvalsScreen').style.display = 'none';
     $('repBadge').textContent = '\u2014'; pinInput.value = ''; loginError.textContent = ''; pinInput.focus();
@@ -187,7 +190,7 @@
     listEl.innerHTML = '';
     if (!items.length) { listEl.innerHTML = '<div class="status-msg">No products match your search.</div>'; return; }
     items.forEach(function (p) {
-      var b = brandFor(p.category), m = modeFor(p.category);                // each row uses its own network colour and price type
+      var b = brandFor(p.category), m = lineModeOf(p);                       // each row uses its own network colour and its own price type
       var q = qty[p.id] || 0, u = priceFor(p), row = document.createElement('div');
       row.className = 'product-row' + (q > 0 ? ' active' : ''); row.style.borderLeftColor = b.main;
       row.innerHTML = '<div><div class="product-name">' + esc(p.name) + '</div><div class="product-price">' + formatMoney(u) + ' / unit' + stockTag(p, q) + (m !== 'normal' ? '<span class="discount-tag">' + PML[m] + '</span>' : '') + '</div></div>' +
@@ -200,7 +203,12 @@
       for (var i = 0; i < again.length; i++) { if (again[i].dataset.id === keepId) { again[i].focus(); break; } }
     }
   }
-  function updateQty(id, n) { qty[id] = Math.max(0, Math.floor(Number(n)) || 0); updateTotals(); }
+  function updateQty(id, n) {
+    qty[id] = Math.max(0, Math.floor(Number(n)) || 0);
+    var p = PRODUCTS.filter(function (x) { return x.id === id; })[0];
+    if (qty[id] > 0 && p) lineMode[id] = modeFor(p.category); else delete lineMode[id];   // this line takes the price button that is on now
+    updateTotals();
+  }
   function updateTotals() {
     var c = 0, t = 0;
     Object.keys(qty).forEach(function (id) { var q = qty[id]; if (q > 0) { var p = PRODUCTS.filter(function (x) { return x.id === id; })[0]; if (p) { c += q; t += priceFor(p) * q; } } });
@@ -256,7 +264,7 @@
     var L = $('invoiceLines'); L.innerHTML = ''; var items = [], total = 0;
     PRODUCTS.forEach(function (p) {
       var q = qty[p.id] || 0; if (q > 0) {
-        var u = priceFor(p), lt = round2(u * q), m = modeFor(p.category); total += lt;
+        var u = priceFor(p), lt = round2(u * q), m = lineModeOf(p); total += lt;
         items.push({ code: p.id, name: p.name, category: p.category, priceMode: m, listPrice: p.salesPrice, price: u, qty: q, lineTotal: lt });
         var r = document.createElement('div'); r.className = 'invoice-line';
         r.innerHTML = '<div><div>' + esc(p.name) + (m !== 'normal' ? ' <span style="color:#A9822F;font-size:.75rem">(' + PML[m] + ')</span>' : '') + '</div><div class="calc">' + q + ' \u00d7 ' + formatMoney(u) + '</div></div><div class="amt">' + formatMoney(lt) + '</div>';
@@ -321,7 +329,7 @@
       modal.classList.remove('open'); btn.textContent = 'Confirm & save';
       toast('Saved on this phone. Syncs when there is a signal.');
       var receipt = { orderId: order.orderId, dateTime: order.dateTime, rep: order.rep, customer: order.customer, items: inv.items, total: inv.total, paid: amt, balance: round2(inv.total - amt) };
-      Object.keys(qty).forEach(function (k) { qty[k] = 0; }); updateTotals(); refreshSyncBar();
+      Object.keys(qty).forEach(function (k) { qty[k] = 0; }); lineMode = {}; updateTotals(); refreshSyncBar();
       if (confirm('Print receipt now?')) printHtml(receiptInvoice(receipt));
       trySync(false);
     }).catch(function (e) { alert('Could not save: ' + e.message); btn.disabled = false; btn.textContent = 'Confirm & save'; });
