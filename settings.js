@@ -2,7 +2,7 @@
    It holds the sync key: never post it in a chat, email or screenshot. */
 var OIC_SETTINGS = {
   API_URL: 'https://script.google.com/macros/s/AKfycbwbN-3FaNtvDviWPgIHj0ecj7mq6abiIJZyllSYLrY9YJmWjEcrxwdJgEDGL8utbTxv/exec',   // the Apps Script URL ending in /exec
-  SYNC_KEY: '0331ebcfa1264bc4981d75fd352ff08d8111bcf19f1d4f029f4df7d764fc0e21',     // from Script Properties
+  SYNC_KEY: 'ee08af1c816e43dfb73e337dcd21ea395bbfca8f7d634b24920ca52eed4c38a9',     // from Script Properties
   ITEM_KEY: 'Item Code',                    // header of the unique column in the Item tab
   CUST_KEY: 'ID'                            // header of the unique column in the Students tab
 };
